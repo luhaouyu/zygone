@@ -21,6 +21,7 @@ we are, [docs/DEVICES.md](docs/DEVICES.md) for what ran on which phone.
 make               # output/zygone, the one file for the phone
 make armhf         # output/zygone-armhf, the same for a 32-bit ARM kernel
 make app           # output/zygone-app-*.apk, the companion app in app/: a tile and an icon that run `zygone show`
+make addons        # output/zygone-addons.tar.gz, what a guest installs: zygone-clipboard
 make check         # builds for this machine, runs the server on a fake panel against stock clients
 make check-asan    # the same with ASan and UBSan
 make format        # clang-format over src/ and tests/
@@ -44,7 +45,7 @@ A new `.c` file goes into its list in the `Makefile`. There is no wildcard.
 
 | Platform | Is | Compiler |
 |---|---|---|
-| `static64`, `static32` | the `zygone` program for a 64-bit and a 32-bit ARM kernel, on the phone | musl, static |
+| `static64`, `static32` | the `zygone` program for a 64-bit and a 32-bit ARM kernel, on the phone, and the addon `zygone-clipboard` (`src/guest/`), which a guest installs | musl, static |
 | `android64`, `android32` | `libzygone.so`, which `app_process` loads | NDK |
 | `host` | the tests | this machine's |
 
@@ -131,7 +132,7 @@ Docs state only what is in the code or was seen on a device. A claim without a s
 
 User pages have one job each and end with a Previous/Next footer. The chain is the order of the README's
 table: [Getting started](docs/INSTALL.md), [Desktops](docs/DESKTOPS.md), [GPU](docs/GPU.md),
-[Touch, mouse and keyboard](docs/INPUT.md), [Sound](docs/SOUND.md), [Takeover](docs/TAKEOVER.md),
+[Touch, mouse and keyboard](docs/INPUT.md), [Sound](docs/SOUND.md), [Copy and paste](docs/CLIPBOARD.md), [Takeover](docs/TAKEOVER.md),
 [Command line reference](docs/USAGE.md), [Troubleshooting](docs/TROUBLESHOOTING.md), [Devices](docs/DEVICES.md),
 [Benchmarks](docs/BENCHMARKS.md).
 

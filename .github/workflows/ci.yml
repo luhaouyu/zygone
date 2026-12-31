@@ -2,9 +2,9 @@ name: Zygone CI
 
 # Every push and pull request builds zygone for both architectures from a fresh
 # clone, runs the tests with and without the sanitizers, checks the formatting,
-# and uploads the Magisk and KernelSU module, a zip of both programs, and the
-# companion app as artifacts. A v* tag, or a manual run with tag_name, also
-# publishes them as a GitHub release. The app is signed with the release key
+# and uploads the Magisk and KernelSU module, a zip of both programs, the
+# companion app and the addons for guests as artifacts. A v* tag, or a
+# manual run with tag_name, also publishes them as a GitHub release. The app is signed with the release key
 # when the secrets RELEASE_KEYSTORE (the file, in base64) and KEYSTORE_PASSWORD
 # are set, and with a throwaway key when they are not. KEY_PASSWORD is needed
 # only when the key has a password of its own.
@@ -81,7 +81,7 @@ jobs:
       run: scripts/setup-debian.sh
 
     - name: Build both architectures, as a Magisk and KernelSU module
-      run: make -j"$(nproc)" module
+      run: make -j"$(nproc)" module addons
 
     # A pull request never sees the key. A release signed with a throwaway one
     # could never be updated, so a release without the key stops here.
@@ -102,11 +102,11 @@ jobs:
     - name: Check the formatting
       run: make format && git diff --exit-code
 
-    # The module zip, the app, and their checksums
+    # The module zip, the app, the addons, and their checksums
     - name: Stage artifacts
       run: |
         mkdir -p dist
-        mv output/zygone-v*-*.zip output/zygone-app-v*-*.apk dist/
+        mv output/zygone-v*-*.zip output/zygone-app-v*-*.apk output/zygone-addons.tar.gz dist/
         (cd dist && sha256sum * > SHA256SUMS)
 
     - name: Upload artifacts
@@ -188,5 +188,6 @@ jobs:
         files: |
           dist/*.zip
           dist/*.apk
+          dist/zygone-addons.tar.gz
           dist/SHA256SUMS
         body_path: dist/CHANGELOG.md

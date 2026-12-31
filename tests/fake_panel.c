@@ -19,6 +19,8 @@
  *
  * CONTROL names a fifo that is read as a guest's control pipe.
  *
+ * CLIPBOARD names a socket where a test connects as zygone.Clipboard does.
+ *
  * VSYNC_MS makes its clock tick that many milliseconds apart, whatever HZ says,
  * and never if it is 0.
  *
@@ -42,6 +44,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/signalfd.h>
@@ -50,6 +53,7 @@
 #include <sys/timerfd.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <wayland-server-core.h>
 
 #define PAD 16
 
@@ -590,6 +594,44 @@ static void vsync(struct panel *panel) {
   timerfd_settime(panel->vsync_fd, TFD_TIMER_ABSTIME, &at, NULL);
 }
 
+/* CLIPBOARD: a socket where a test connects as Android's helper. */
+static int helpers = -1, hides = -1;
+static void helper_came(int fd) {
+  const int helper = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
+  if (helper >= 0)
+    server_clipboard(server, helper);
+}
+
+static void helper_or_hide(int both, void *data) {
+  struct epoll_event event;
+  if (epoll_wait(both, &event, 1, 0) != 1)
+    return;
+  if (event.data.fd == helpers)
+    helper_came(helpers);
+  else
+    hide_or_show(hides, data);
+}
+
+/* WLR=1: the clipboard's protocol under the name it had before, which KWin up
+ * to 6.4 and wlroots have. The rest of the two is the same. */
+struct wl_global *__real_wl_global_create(struct wl_display *display,
+                                          const struct wl_interface *interface,
+                                          int version, void *data,
+                                          wl_global_bind_func_t bind);
+struct wl_global *__wrap_wl_global_create(struct wl_display *display,
+                                          const struct wl_interface *interface,
+                                          int version, void *data,
+                                          wl_global_bind_func_t bind) {
+  static struct wl_interface older;
+  if (getenv("WLR") &&
+      !strcmp(interface->name, "ext_data_control_manager_v1")) {
+    older = *interface;
+    older.name = "zwlr_data_control_manager_v1";
+    interface = &older;
+  }
+  return __real_wl_global_create(display, interface, version, data, bind);
+}
+
 int main(int argc, char **argv) {
   if (argc < 6 || argc > 8) {
     fprintf(stderr,
@@ -661,6 +703,18 @@ int main(int argc, char **argv) {
     perror(argv[1]);
     return 1;
   }
+  if (getenv("CLIPBOARD")) {
+    strncpy(address.sun_path, getenv("CLIPBOARD"),
+            sizeof(address.sun_path) - 1);
+    unlink(address.sun_path);
+    helpers = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    if (helpers < 0 ||
+        bind(helpers, (struct sockaddr *)&address, sizeof(address)) < 0 ||
+        listen(helpers, 16) < 0) {
+      perror("CLIPBOARD");
+      return 1;
+    }
+  }
   server = server_create(getenv("BY_FD") ? -1 : fd, &panel,
                          &(struct server_events){.picture = picture,
                                                  .setting = setting,
@@ -706,7 +760,18 @@ int main(int argc, char **argv) {
     sigemptyset(&usr2);
     sigaddset(&usr2, SIGUSR2);
     sigprocmask(SIG_BLOCK, &usr2, NULL);
-    server_watch(server, signalfd(-1, &usr2, SFD_CLOEXEC), hide_or_show, NULL);
+    hides = signalfd(-1, &usr2, SFD_CLOEXEC);
+    if (helpers < 0)
+      server_watch(server, hides, hide_or_show, NULL);
+  }
+  if (helpers >= 0) {
+    const int both = epoll_create1(EPOLL_CLOEXEC);
+    epoll_ctl(both, EPOLL_CTL_ADD, helpers,
+              &(struct epoll_event){.events = EPOLLIN, .data.fd = helpers});
+    if (hides >= 0)
+      epoll_ctl(both, EPOLL_CTL_ADD, hides,
+                &(struct epoll_event){.events = EPOLLIN, .data.fd = hides});
+    server_watch(server, both, helper_or_hide, NULL);
   }
   if (argc == 8 &&
       !server_add_device(server, open(argv[7], O_RDWR | O_NONBLOCK | O_CLOEXEC),

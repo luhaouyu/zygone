@@ -82,4 +82,4 @@ factory reset. A second guard rolls back system updates after five crashes of a 
 
 ---
 
-Previous: [Sound](SOUND.md) | Next: [Command line reference](USAGE.md)
+Previous: [Copy and paste](CLIPBOARD.md) | Next: [Command line reference](USAGE.md)

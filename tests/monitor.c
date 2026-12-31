@@ -16,7 +16,8 @@
 const char *const PAYLOAD_JAR = "", *const PAYLOAD_LIB = "";
 
 /* What would have run on the phone. */
-static void run_java(int fds, const char *const argv[]) {
+static void run_java(uid_t user, int fds, const char *const argv[]) {
+  (void)user;
   (void)fds;
   FILE *file = fopen("java", "w");
   for (int i = 0; file && argv[i]; i++)

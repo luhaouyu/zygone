@@ -55,6 +55,8 @@ struct world {
   struct server *server;
   int touch, control; /* our ends: the touchscreen's and the control pipe's */
   int devices[4];     /* the others', -1 for none */
+  int helper;         /* Android's clipboard, -1 while it is not shared */
+  bool android;       /* it was: the selection may be a text of its */
   bool stopped;
 };
 extern struct world world;

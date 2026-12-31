@@ -17,6 +17,7 @@ Once the container [has the screen](#give-the-container-the-screen), it sees Zyg
   sharp at any percentage.
 - **Touch** from the start, plus a mouse and keyboard when plugged in. See
   [Touch, mouse and keyboard](INPUT.md).
+- **Android's clipboard,** with an addon, once it is turned on. See [Copy and paste](CLIPBOARD.md).
 - **CPU or GPU pictures.** `linux-dmabuf` buffers are shown without a copy where the phone allows it. See
   [GPU](GPU.md).
 
@@ -91,6 +92,8 @@ In the container, as root:
 
 3. **Set up the sound:** PulseAudio needs [one more file](sound/pulseaudio/README.md).
 4. **Restart the container.** The desktop comes up with it, in a [takeover](TAKEOVER.md) too.
+
+To share copied text with Android, install the addon of [Copy and paste](CLIPBOARD.md) as well.
 
 To change the desktop later, change its command in the service's file and restart the container.
 

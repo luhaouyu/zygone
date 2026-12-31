@@ -35,11 +35,12 @@
  * its own, as what suits a phone in the hand does not suit it. */
 #define TURN (on_monitor() ? ZG_DIR "/turn-monitor" : ZG_DIR "/turn")
 #define ZOOM (on_monitor() ? ZG_DIR "/zoom-monitor" : ZG_DIR "/zoom")
-#define AUTO ZG_DIR "/auto"       /* 1: it turns with the phone */
-#define TURNS ZG_DIR "/turns"     /* those the arrows leave out, as bits */
-#define MONITOR ZG_DIR "/monitor" /* the one the guest was moved to last */
-#define BUTTON ZG_DIR "/button"   /* where the menu's button was put */
-#define CUTOUT ZG_DIR "/cutout"   /* 1: the picture goes under the camera */
+#define AUTO ZG_DIR "/auto"           /* 1: it turns with the phone */
+#define TURNS ZG_DIR "/turns"         /* those the arrows leave out, as bits */
+#define MONITOR ZG_DIR "/monitor"     /* the one the guest was moved to last */
+#define BUTTON ZG_DIR "/button"       /* where the menu's button was put */
+#define CUTOUT ZG_DIR "/cutout"       /* 1: the picture goes under the camera */
+#define CLIPBOARD ZG_DIR "/clipboard" /* 1: it is shared with Android's */
 #define REQUEST ZG_DIR "/request" /* what `zygone takeover` asks the daemon */
 #define ANSWER ZG_DIR "/answer"   /* and what the daemon answered */
 #define SHOWN "shown"             /* its yes to `zygone show` */
@@ -116,7 +117,8 @@ static bool keep_number(const char *path, int number) {
 
 /* What the guest wrote into its control pipe, kept as the command would keep
  * it. The screen process read that from the guest, so the range is checked
- * again here, as root. */
+ * again here, as root. The clipboard's is not here: a guest that could turn it
+ * on would read what the phone's user copies. */
 static bool keep_setting(int kind, int value) {
   const char *const path =
       kind == CONTROL_MOUSE && value >= MOUSE_LEAST && value <= MOUSE_MOST
@@ -170,11 +172,12 @@ static pid_t start_screen(const struct screen_info *screen,
   for (int i = 0; i < 15; i++)
     snprintf(numbers[i], sizeof(numbers[i]), "%d", values[i]);
   /* It reads messages from a guest we may not trust, so it is not root. */
-  exec_java(7, (const char *const[]){
-                   "zygone.Screen", PAYLOAD_LIB, numbers[0], numbers[1],
-                   numbers[2], numbers[3], numbers[4], numbers[5], numbers[6],
-                   numbers[7], numbers[8], numbers[9], numbers[10], numbers[11],
-                   numbers[12], numbers[13], numbers[14], NULL});
+  exec_java(AID_SYSTEM, 7,
+            (const char *const[]){
+                "zygone.Screen", PAYLOAD_LIB, numbers[0], numbers[1],
+                numbers[2], numbers[3], numbers[4], numbers[5], numbers[6],
+                numbers[7], numbers[8], numbers[9], numbers[10], numbers[11],
+                numbers[12], numbers[13], numbers[14], NULL});
   return -1;
 }
 
@@ -262,6 +265,47 @@ static void send_setting(int screen_fd, int kind, int value) {
                                           .button = value,
                                           .cutout = value};
   send_fd(screen_fd, &message, sizeof(message), -1);
+}
+
+/* Starts or ends zygone.Clipboard, whichever is due: it runs while a guest was
+ * shown, Android's UI is there and the setting is on. The screen process gets
+ * the other end of its socket. One that ended by itself is started again at the
+ * next setting or `zygone show`, and not in a loop. */
+static void share_clipboard(int screen_fd, pid_t *helper, bool possible) {
+  int32_t on = 0;
+  int ends[2];
+  if (*helper > 0 && waitpid(*helper, NULL, WNOHANG) == *helper)
+    *helper = 0;
+  if (!possible || !kept(CLIPBOARD, &on) || on != 1) {
+    if (*helper > 0) {
+      end_child(*helper);
+      printf("the clipboard is no longer shared with Android\n");
+    }
+    *helper = 0;
+    return;
+  }
+  if (*helper > 0)
+    return;
+  if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ends) < 0) {
+    perror("the clipboard's socket");
+    return;
+  }
+  *helper = fork();
+  if (*helper == 0) {
+    char most[12];
+    snprintf(most, sizeof(most), "%d", CLIPBOARD_MOST);
+    /* Out of the way first, as it may be 3 itself, which would close it */
+    dup2(fcntl(ends[1], F_DUPFD, 10), 3);
+    exec_java(AID_SHELL, 4,
+              (const char *const[]){"zygone.Clipboard", "3", most, NULL});
+  }
+  close(ends[1]);
+  const struct control_message message = {.type = CONTROL_CLIPBOARD};
+  if (*helper < 0)
+    perror("the clipboard's process");
+  else if (send_fd(screen_fd, &message, sizeof(message), ends[0]))
+    printf("the clipboard is shared with Android, pid %d\n", (int)*helper);
+  close(ends[0]);
 }
 
 static bool auto_rotates(void) {
@@ -765,6 +809,7 @@ static enum end visit(struct daemon *d, int first) {
   bool hidden = false; /* Android's UI shows, the guest stays: no takeover */
   bool shown = false;  /* a window was shown: the screen ends after the last */
   bool keys = false;   /* the volume keys and Power are the guest's */
+  pid_t clipboard = 0; /* zygone.Clipboard, while it is shared */
   enum end end = END_GUEST;
 
   for (bool done = false; !done;) {
@@ -875,6 +920,7 @@ static enum end visit(struct daemon *d, int first) {
         read(signal_fd, &info, sizeof(info)) == (ssize_t)sizeof(info);
     if (signalled && info.ssi_signo == SIGUSR1) {
       send_mouse(pair[0]);
+      share_clipboard(pair[0], &clipboard, shown && !ours);
     } else if (signalled && info.ssi_signo == SIGUSR2) {
       char name[sizeof(d->request)];
       const enum request asked = take_request(name, sizeof(name));
@@ -888,6 +934,7 @@ static enum end visit(struct daemon *d, int first) {
                                        &hidden, &keys, asked)
                                : SHOWN;
         answer("%s", shown ? said : "the desktop has no window yet");
+        share_clipboard(pair[0], &clipboard, shown && !ours);
         continue;
       }
       if (!ours && !*name && (hidden || screen.monitor)) /* on the phone's */
@@ -907,6 +954,7 @@ static enum end visit(struct daemon *d, int first) {
             continue;
           backlight = level;
           ours = true;
+          share_clipboard(pair[0], &clipboard, false);
           /* Android's way back takes half a minute: a desktop that restarts
            * gets the time it has in every other takeover. */
           send_fd(pair[0],
@@ -1026,6 +1074,7 @@ static enum end visit(struct daemon *d, int first) {
                  screen.monitor ? -1 : input.touch))
       done = true;
     send_mouse(pair[0]);
+    share_clipboard(pair[0], &clipboard, !ours);
     if (input.watch >= 0)
       send_devices(pair[0], &input);
     if (ours)
@@ -1033,6 +1082,7 @@ static enum end visit(struct daemon *d, int first) {
     keys = !screen.monitor && guest_keys(pair[0], &input, ours);
   }
   floor_release("");
+  share_clipboard(pair[0], &clipboard, false);
   if (asleep) {
     power(pair[0], true, backlight,
           screen.hz); /* or the way back would not be seen */
@@ -1549,6 +1599,14 @@ int session_auto_rotate(bool on) {
   const pid_t pid = keep(AUTO, on);
   if (pid >= 0)
     printf("auto-rotate: %s%s\n", on ? "on" : "off",
+           pid ? "" : ", from the next start on");
+  return pid < 0;
+}
+
+int session_clipboard(bool on) {
+  const pid_t pid = keep(CLIPBOARD, on);
+  if (pid >= 0)
+    printf("clipboard: %s%s\n", on ? "shared with Android" : "off",
            pid ? "" : ", from the next start on");
   return pid < 0;
 }

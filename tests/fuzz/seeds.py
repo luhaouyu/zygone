@@ -127,6 +127,16 @@ seeds = {
     + ask("wl_data_device.set_selection", 0, 0) + step("LEAVES", 0, who=1)
     + ask("wl_data_offer.destroy") + ask("wl_data_source.destroy")
     + ask("wl_data_device.start_drag", 0, FRESH, 0, 0xe0),
+    "clipboard tool": world(clients=2) + START + step("SEAT")
+    + step("ZYGONE", 20, 11) + step("SEAT", who=1)
+    + ask("ext_data_control_offer_v1.receive", 0, 0, 9)
+    + ask("ext_data_control_source_v1.offer", FRESH, 0, who=1)
+    + ask("ext_data_control_device_v1.set_selection", 0, 0, who=1)
+    + ask("ext_data_control_offer_v1.receive", 0, 0, 9)
+    + ask("ext_data_control_source_v1.offer", FRESH, 0)
+    + ask("ext_data_control_device_v1.set_primary_selection", 0, 0)
+    + step("ZYGONE", 4) + step("ZYGONE", 20, 11) + step("ZYGONE", 20, 64)
+    + step("LEAVES", 0, who=1) + ask("ext_data_control_offer_v1.destroy"),
     "mouse": world() + step("PLUG", 0) + START + step("MICE", 0, 0, 0, 0, 5, 5)
     + step("MICE", 1, 0, 0, 0, 250, 9) + step("MICE", 0, 0, 0, 1, 0, 0, 64)
     + ask("wl_pointer.set_cursor", 0, 0, FRESH, 3, 3) + step("PLUG", 0),

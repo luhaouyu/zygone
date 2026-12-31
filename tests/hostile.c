@@ -6,6 +6,7 @@
 #include "../src/server/panel.h"
 
 #include <errno.h>
+#include <ext-data-control-v1-client-protocol.h>
 #include <fcntl.h>
 #include <fractional-scale-v1-client-protocol.h>
 #include <linux-dmabuf-client-protocol.h>
@@ -39,6 +40,7 @@ static struct wp_single_pixel_buffer_manager_v1 *pixels;
 static struct zwp_pointer_constraints_v1 *constraints;
 static struct zwp_pointer_gestures_v1 *gestures;
 static struct wl_data_device_manager *manager;
+static struct ext_data_control_manager_v1 *control;
 static struct wp_presentation *presentation;
 static struct wl_output *output;
 
@@ -77,6 +79,9 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   else if (!strcmp(interface, wl_data_device_manager_interface.name))
     manager =
         wl_registry_bind(registry, name, &wl_data_device_manager_interface, 3);
+  else if (!strcmp(interface, ext_data_control_manager_v1_interface.name))
+    control = wl_registry_bind(registry, name,
+                               &ext_data_control_manager_v1_interface, 1);
   else if (!strcmp(interface, wp_presentation_interface.name))
     presentation =
         wl_registry_bind(registry, name, &wp_presentation_interface, 1);
@@ -1383,6 +1388,58 @@ static void odd_order(struct wl_display *display) {
     fail("a selection was lost with a seat, or a device could not go");
 }
 
+/* The clipboard without a window */
+
+static struct ext_data_control_source_v1 *control_source(void) {
+  struct ext_data_control_source_v1 *source =
+      ext_data_control_manager_v1_create_data_source(control);
+  ext_data_control_source_v1_offer(source, "text/plain");
+  return source;
+}
+
+static void control_reused(struct wl_display *display) {
+  struct ext_data_control_device_v1 *device =
+      ext_data_control_manager_v1_get_data_device(control, seat);
+  struct ext_data_control_source_v1 *source = control_source();
+  ext_data_control_device_v1_set_primary_selection(device, source);
+  ext_data_control_device_v1_set_selection(device, source);
+  refused(display, "a clipboard tool's source was used twice");
+}
+
+static void control_offers_late(struct wl_display *display) {
+  struct ext_data_control_device_v1 *device =
+      ext_data_control_manager_v1_get_data_device(control, seat);
+  struct ext_data_control_source_v1 *source = control_source();
+  ext_data_control_device_v1_set_selection(device, source);
+  ext_data_control_source_v1_offer(source, "text/html");
+  refused(display, "a mime type came after the selection was set");
+}
+
+/* Devices by the hundred, each of which would be offered every copy, and all of
+ * it taken apart from the wrong end. */
+static void control_crowd(struct wl_display *display) {
+  struct ext_data_control_device_v1 *devices[500];
+  for (int i = 0; i < 500; i++)
+    devices[i] = ext_data_control_manager_v1_get_data_device(control, seat);
+  struct ext_data_control_source_v1 *source = NULL;
+  for (int i = 0; i < 200; i++) {
+    struct ext_data_control_source_v1 *next = control_source();
+    ext_data_control_device_v1_set_selection(devices[i], next);
+    if (i % 2)
+      ext_data_control_source_v1_destroy(source);
+    source = next;
+  }
+  /* Read first: libwayland loses count of the offers made for a device that is
+   * destroyed before they came. */
+  if (wl_display_roundtrip(display) < 0)
+    fail("a crowd of clipboard tools was ended");
+  ext_data_control_manager_v1_destroy(control);
+  for (int i = 0; i < 500; i += 2)
+    ext_data_control_device_v1_destroy(devices[i]);
+  if (wl_display_roundtrip(display) < 0)
+    fail("half a crowd of clipboard tools could not go");
+}
+
 /* Half a megabyte of answers before it reads the first: a desktop that is busy
  * gets as much from a mouse, and must not be ended for it. */
 static void reads_late(struct wl_display *display) {
@@ -1957,6 +2014,9 @@ int main(int argc, char **argv) {
       many,
       see_through,
       shredded,
+      control_reused,
+      control_offers_late,
+      control_crowd,
       reads_late,
       typed_over,
       attached_again,
@@ -1988,7 +2048,8 @@ int main(int argc, char **argv) {
     wl_registry_add_listener(wl_display_get_registry(display), &listener, NULL);
     if (wl_display_roundtrip(display) < 0 || !compositor || !subcompositor ||
         !shm || !base || !dmabuf || !viewporter || !fractional || !pixels ||
-        !constraints || !manager || !gestures || !presentation || !output)
+        !constraints || !manager || !control || !gestures || !presentation ||
+        !output)
       return 1;
     attacks[i](display);
     wl_display_disconnect(display);

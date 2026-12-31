@@ -36,6 +36,8 @@ Settings:
                             90,270 leaves out 0 and 180
   scale PERCENT             Show the picture larger, 50 to 300, 100 at first. Below
                             100, smaller and sharper
+  clipboard on|off          Share copied text between Android and the desktop, off
+                            at first. Not in a takeover
 
 Options:
   -n, --name=NAME           takeover: the Droidspaces container to start
@@ -179,6 +181,14 @@ glass's own pixels, so its text stays sharp:
 Where it is stretched, a desktop with a scale setting of its own is sharp with that and `scale 100`. Its 200 %
 with `/data/local/zygone/bin/zygone scale 75` looks like 150 % with sharp text. `logcat -s zygone` says
 whether the desktop asked for the scale.
+
+## clipboard
+
+`/data/local/zygone/bin/zygone clipboard on` shares copied text between Android and the desktop, and `off` ends that. Off
+until it is turned on. Prints `clipboard: shared with Android` or `clipboard: off`, and `, from the next start on` after
+it when no daemon runs. Only the phone's root can turn it on, not a line in the control pipe.
+
+The container needs an addon for it. The install, and what crosses and when, is in [Copy and paste](CLIPBOARD.md).
 
 ## show
 

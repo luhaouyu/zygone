@@ -44,10 +44,12 @@ void end_child(pid_t pid); /* asks, and after 2 seconds no longer does */
 bool wait_child(pid_t pid, int tenths);
 /* Root becomes that user, with these groups and no others. */
 bool become(uid_t id, const gid_t *groups, size_t count);
-/* In a child: becomes the system user, with only the first fds open, and runs a
- * class of our jar. SurfaceFlinger and servicemanager accept that user without
+/* In a child: becomes that user, with only the first fds open, and runs a class
+ * of our jar. SurfaceFlinger and servicemanager accept the system user without
  * asking system_server, which may be gone. Does not return. */
-void exec_java(int fds, const char *const argv[]);
+#define AID_SYSTEM 1000
+#define AID_SHELL 2000
+void exec_java(uid_t user, int fds, const char *const argv[]);
 
 /* core/payload.c */
 bool payload_unpack(void);
@@ -206,6 +208,7 @@ int session_scale(int percent);  /* the same */
 /* The same: a bit for each one left out, as in CONTROL_TURNS. */
 int session_orientations(int barred);
 int session_auto_rotate(bool on);
+int session_clipboard(bool on);
 
 /* cli/check.c */
 int check(void);

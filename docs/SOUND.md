@@ -38,4 +38,4 @@ Phones it was heard on are in [Devices](DEVICES.md).
 
 ---
 
-Previous: [Touch, mouse and keyboard](INPUT.md) | Next: [Takeover](TAKEOVER.md)
+Previous: [Touch, mouse and keyboard](INPUT.md) | Next: [Copy and paste](CLIPBOARD.md)

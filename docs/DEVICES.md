@@ -184,6 +184,22 @@ On Android's ANGLE in place of the Mali's OpenGL ES driver, `glmark2-es2-wayland
   from the left and 7 from the right, so a desktop's last 20 pixels are hard to hit there. The A16's flat
   glass does not show it.
 
+## The clipboard
+
+Galaxy A01, Android 12, 1 January 2027, `zygone clipboard on` without a takeover, SELinux enforcing. Short text with
+an accent and 65,536 bytes, each way, compared by its first 60 bytes and its size. The same arm64 `zygone-clipboard` in both:
+
+| Container | Its libc | The desktop |
+|---|---|---|
+| Alpine 3.23 | musl | a second Zygone server as the desktop, with `wlr_data_control_v1` |
+| Ubuntu 24.04, unprivileged | glibc | `zygone-desktop -x` with its own Xwayland, and a test program that copies and pastes |
+
+In Alpine also: nothing crosses while the desktop is hidden or the setting is off, and what was copied in Android
+meanwhile is there after `zygone show` and after `on`. The screenshots taken meanwhile had no message of Android's over
+the desktop.
+
+Not run yet: a real desktop such as KWin or XFCE, another Android than 12, a phone that is locked, and a monitor.
+
 ## Trying a new phone
 
 Two minutes, with a desktop shown and Android's UI on. Each step found a bug on somebody's phone.

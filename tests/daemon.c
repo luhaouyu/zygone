@@ -115,8 +115,18 @@ struct pressed input_pressed(struct input *input, int index) {
 /* The screen process: 4 is its end of the pair, as in start_screen(). */
 static void (*play_screen)(void);
 static int *said; /* what it has to tell, in shared memory */
-void exec_java(int fds, const char *const argv[]) {
+void exec_java(uid_t user, int fds, const char *const argv[]) {
+  char byte;
+  sigset_t none;
+  sigemptyset(&none);
   close_from(fds);
+  if (!strcmp(argv[0], "zygone.Clipboard")) { /* 3 is its end of its own pair */
+    signal(SIGTERM, SIG_DFL);
+    sigprocmask(SIG_SETMASK, &none, NULL);
+    if (user == 2000 && send(3, "T", 1, MSG_NOSIGNAL) == 1)
+      (void)!recv(3, &byte, 1, 0);
+    _exit(0);
+  }
   play_screen();
   _exit(0);
 }
@@ -143,6 +153,7 @@ static enum end visited(void (*screen)(void)) {
   struct daemon d = {.splash = -1, .init = -1};
   sigset_t signals;
   sigemptyset(&signals);
+  sigaddset(&signals, SIGUSR1);
   sigaddset(&signals, SIGUSR2);
   sigprocmask(SIG_BLOCK, &signals, NULL);
   d.signal_fd = signalfd(-1, &signals, SFD_CLOEXEC);
@@ -593,6 +604,71 @@ static bool taken_from_monitor(void) {
   return visited(takeover_there) == END_GUEST && *said;
 }
 
+/* The server's end of the helper's socket, -1 if none comes in a second. */
+static int clipboard_end(void) {
+  for (;;) {
+    struct control_message message;
+    char room[CMSG_SPACE(sizeof(int))];
+    struct iovec iov = {&message, sizeof(message)};
+    struct msghdr m = {.msg_iov = &iov,
+                       .msg_iovlen = 1,
+                       .msg_control = room,
+                       .msg_controllen = sizeof(room)};
+    struct pollfd fd = {.fd = 4, .events = POLLIN};
+    if (poll(&fd, 1, 1000) < 1 || recvmsg(4, &m, 0) != sizeof(message))
+      return -1;
+    if (message.type == CONTROL_CLIPBOARD) {
+      int end;
+      memcpy(&end, CMSG_DATA(CMSG_FIRSTHDR(&m)), sizeof(end));
+      return end;
+    }
+  }
+}
+/* The helper said its word, and is there until the daemon ends it. */
+static bool talks(int end) {
+  char byte;
+  return end >= 0 && recv(end, &byte, 1, 0) == 1 && byte == 'T' &&
+         recv(end, &byte, 1, MSG_DONTWAIT) < 0;
+}
+static bool gone(int end) {
+  char byte;
+  const struct timeval most = {.tv_sec = 5};
+  setsockopt(end, SOL_SOCKET, SO_RCVTIMEO, &most, sizeof(most));
+  return recv(end, &byte, 1, 0) == 0;
+}
+static bool sets(int on) {
+  return keep_number(CLIPBOARD, on) && kill(getppid(), SIGUSR1) == 0;
+}
+static void copies(void) {
+  says((struct screen_message){.type = SCREEN_PICTURE});
+  if (clipboard_end() >= 0) /* off at first */
+    return;
+  /* The guest's pipe, or a screen process that a guest took over */
+  says((struct screen_message){
+      .type = SCREEN_SETTING, .setting = CONTROL_CLIPBOARD, .value = 1});
+  if (clipboard_end() >= 0 || access(CLIPBOARD, F_OK) == 0 || !sets(1))
+    return;
+  int end = clipboard_end();
+  if (!talks(end) || !sets(0) || !gone(end) || !sets(1))
+    return;
+  end = clipboard_end();
+  if (!talks(end) || !sets(1) || clipboard_end() >= 0) /* not a second one */
+    return;
+  if (!show_on_the("takeover\n") || !gone(end))
+    return;
+  *said = clipboard_end() < 0 && sets(1) && clipboard_end() < 0;
+}
+static bool shared(void) { return visited(copies) == END_GUEST && *said; }
+/* On from before: it comes with the first window, and goes with the last. */
+static void copies_at_once(void) {
+  says((struct screen_message){.type = SCREEN_PICTURE});
+  *said = talks(clipboard_end());
+}
+static bool shared_at_once(void) {
+  return keep_number(CLIPBOARD, 1) && visited(copies_at_once) == END_GUEST &&
+         *said && waitpid(-1, NULL, WNOHANG) < 0; /* no child is left */
+}
+
 static const struct {
   const char *name;
   bool (*passes)(void);
@@ -621,6 +697,10 @@ static const struct {
     {"the next one starts on the monitor it was moved to last", remembered},
     {"a takeover of a desktop on a monitor brings it to the phone first",
      taken_from_monitor},
+    {"the clipboard is shared once that is turned on by root, and not in a "
+     "takeover",
+     shared},
+    {"it is shared from the first window to the last", shared_at_once},
     {"400 clients at its start wait for it, and none is lost", crowd},
     {"a client's file of a device is found, and no other is taken", borrows},
     {"one program more than VirGL has servers waits, and all end with it",

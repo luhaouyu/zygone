@@ -77,6 +77,7 @@ The Plasma shot has Zygone's own menu open. The POCO F6 runs GNOME on Ubuntu 26.
 | [GPU](docs/GPU.md) | Drawing with the phone's GPU: Turnip on Adreno, Mali, VirGL. |
 | [Touch, mouse and keyboard](docs/INPUT.md) | Zygone's menu and keyboard, touchpad mode, the mouse's speed, and the phone's keys. |
 | [Sound](docs/SOUND.md) | The pipe to the phone's speaker, and PulseAudio or PipeWire on it. |
+| [Copy and paste](docs/CLIPBOARD.md) | Copied text between Android and the desktop: the addon, and the setting. |
 | [Takeover](docs/TAKEOVER.md) | The phone as a Linux computer, without Android, and the way back. |
 | [Command line reference](docs/USAGE.md) | Every command and option, the files, and the exit codes. |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Messages and symptoms, each with its cause and fix. |

@@ -5,6 +5,7 @@
 
 #include <errno.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -245,6 +246,7 @@ void server_empty_ms(struct server *server, int ms) {
 
 void server_show(struct server *server) {
   server->shown = true;
+  clipboard_shown(server);
   server_damage_all(server);
   osk_draw(server);
   menu_draw(server);
@@ -253,6 +255,7 @@ void server_show(struct server *server) {
 void server_sleep(struct server *server) {
   seat_release_all(server);
   server->shown = false;
+  clipboard_shown(server);
   osk_draw(server);
   menu_draw(server);
 }
@@ -288,6 +291,7 @@ struct server *server_create(int listen_fd, struct panel *panel,
   struct server *server = calloc(1, sizeof(*server));
   if (!server)
     return NULL;
+  signal(SIGPIPE, SIG_IGN); /* a guest may close the pipe it pastes into */
   server->panel = panel;
   server->events = *events;
   server->menu.tab = MENU_ZOOM; /* the one used most, the first time */
@@ -359,7 +363,9 @@ void server_stop(struct server *server) {
 
 void server_destroy(struct server *server) {
   server->shown = false; /* clients that go now ask for frames nobody draws */
+  clipboard_finish(server); /* a client that goes takes its copy with it */
   wl_display_destroy_clients(server->display);
+  data_finish(server);
   seat_finish(server);
   direct_finish(server);
   dmabuf_finish(server);

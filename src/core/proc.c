@@ -107,7 +107,6 @@ void end_child(pid_t pid) {
     fprintf(stderr, "process %d does not end, and is left behind\n", (int)pid);
 }
 
-#define AID_SYSTEM 1000
 #define AID_GRAPHICS 1003
 
 bool become(uid_t id, const gid_t *groups, size_t count) {
@@ -115,7 +114,7 @@ bool become(uid_t id, const gid_t *groups, size_t count) {
          setresuid(id, id, id) == 0;
 }
 
-void exec_java(int fds, const char *const argv[]) {
+void exec_java(uid_t user, int fds, const char *const argv[]) {
   const char *all[24] = {"app_process", "/"};
   int i = 0;
   for (; i < 21 && argv[i]; i++)
@@ -130,8 +129,8 @@ void exec_java(int fds, const char *const argv[]) {
   sigprocmask(SIG_SETMASK, &none, NULL);
   setenv("CLASSPATH", PAYLOAD_JAR, 1);
   const gid_t groups[] = {AID_GRAPHICS};
-  if (!become(AID_SYSTEM, groups, 1)) {
-    perror("become the system user");
+  if (!become(user, groups, user == AID_SYSTEM)) {
+    perror("become another user than root");
     _exit(1);
   }
   execv("/system/bin/app_process", (char *const *)all);

@@ -102,6 +102,11 @@ server
 check "copy in one client, paste in the other when it has the keyboard" timeout 20 "$BIN/clipboard" "$T/socket"
 check "the server ends after them" ended
 
+for kind in wayland older; do # one after the other: each has two servers of its own
+    mkdir "$T/clipboard-$kind"
+    check "text between Android and a nested desktop, through the guest's addon ($kind)" timeout 60 python3 tests/test_clipboard.py "$BIN" "$T/clipboard-$kind" $kind
+done
+
 server
 check "a scaled window: size, pixels, touch, mouse" timeout 20 "$BIN/scaled" "$T/socket" "$T/image" "$T/touch" "$T/device" $W $H
 check "the server ends after it" ended
@@ -344,6 +349,8 @@ else
 fi
 
 if command -v Xwayland >/dev/null; then
+    mkdir "$T/clipboard-x11"
+    check "text between Android and stock Xwayland, whole and in pieces" timeout 60 python3 tests/test_clipboard.py "$BIN" "$T/clipboard-x11" x11
     DEVICE=1 TOP=96 SPEED=50; export TOP SPEED
     # A window told the panel's size, and a fixed size shown through a viewport.
     for options in "-shm" "-fullscreen -geometry ${W}x$H -shm"; do

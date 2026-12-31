@@ -1,7 +1,9 @@
 /* Copyright (C) 2026 ravindu644 <droidcasts@protonmail.com>
  * SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copy in one client, paste in another, as foot and a desktop do. Each gets the
- * keyboard by showing the top window. usage: clipboard SOCKET */
+ * keyboard by showing the top window. And in a third, which has none and hears
+ * of every copy, as a clipboard tool does. usage: clipboard SOCKET */
+#include <ext-data-control-v1-client-protocol.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +26,9 @@ struct client {
   int selections; /* heard */
   struct wl_data_offer *offer, *selection;
   char mimes[256]; /* of the newest offer, each after a space */
+  struct ext_data_control_manager_v1 *control;
+  struct ext_data_control_device_v1 *hears;
+  struct ext_data_control_offer_v1 *heard; /* the selection, as it hears it */
 };
 
 static int failed;
@@ -50,6 +55,9 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
   else if (!strcmp(interface, wl_data_device_manager_interface.name))
     c->manager =
         wl_registry_bind(registry, name, &wl_data_device_manager_interface, 3);
+  else if (!strcmp(interface, ext_data_control_manager_v1_interface.name))
+    c->control = wl_registry_bind(registry, name,
+                                  &ext_data_control_manager_v1_interface, 1);
 }
 static void global_remove(void *data, struct wl_registry *registry,
                           uint32_t name) {
@@ -176,6 +184,109 @@ static struct wl_data_source *copy(struct client *c, const char *type,
   return source;
 }
 
+/* The same without a window */
+
+static void control_mime(void *data, struct ext_data_control_offer_v1 *offer,
+                         const char *type) {
+  (void)offer;
+  mime(data, NULL, type);
+}
+static const struct ext_data_control_offer_v1_listener control_offer_listener =
+    {.offer = control_mime};
+
+static void control_offer(void *data, struct ext_data_control_device_v1 *device,
+                          struct ext_data_control_offer_v1 *offer) {
+  (void)device;
+  ((struct client *)data)->mimes[0] = 0;
+  ext_data_control_offer_v1_add_listener(offer, &control_offer_listener, data);
+}
+static void control_selection(void *data,
+                              struct ext_data_control_device_v1 *device,
+                              struct ext_data_control_offer_v1 *offer) {
+  (void)device;
+  struct client *c = data;
+  if (c->heard)
+    ext_data_control_offer_v1_destroy(c->heard);
+  c->heard = offer;
+  c->selections++;
+}
+static const struct ext_data_control_device_v1_listener control_listener = {
+    .data_offer = control_offer, .selection = control_selection};
+
+static void control_send(void *data, struct ext_data_control_source_v1 *source,
+                         const char *type, int fd) {
+  (void)source;
+  send_data(data, NULL, type, fd);
+}
+static void control_cancelled(void *data,
+                              struct ext_data_control_source_v1 *source) {
+  (void)data;
+  (void)source;
+  cancels++;
+}
+static const struct ext_data_control_source_v1_listener control_source = {
+    .send = control_send, .cancelled = control_cancelled};
+
+/* What a paste in b gets, whose offer it is asked with */
+static void pasted(struct client *a, struct client *b, const char *want,
+                   const char *what) {
+  int fds[2];
+  char got[16] = {0};
+  if ((!b->heard && !b->selection) || pipe(fds) < 0) {
+    expect(false, what);
+    return;
+  }
+  if (b->heard)
+    ext_data_control_offer_v1_receive(b->heard, UTF8, fds[1]);
+  else
+    wl_data_offer_receive(b->selection, UTF8, fds[1]);
+  close(fds[1]);
+  roundtrip(b);
+  roundtrip(a);
+  expect(read(fds[0], got, sizeof(got) - 1) == (ssize_t)strlen(want) &&
+             !strcmp(got, want),
+         what);
+  close(fds[0]);
+}
+
+static void without_a_window(const char *socket, struct client *a,
+                             struct client *b) {
+  copy(a, UTF8, "before it");
+  struct client *c = connect_to(socket);
+  c->hears = ext_data_control_manager_v1_get_data_device(c->control, c->seat);
+  ext_data_control_device_v1_add_listener(c->hears, &control_listener, c);
+  roundtrip(c);
+  expect(c->selections == 1 && c->heard && !strcmp(c->mimes, " " UTF8),
+         "a clipboard tool hears of what is there at once");
+  pasted(a, c, "before it", "and may read it");
+  copy(a, UTF8, "after it");
+  roundtrip(c);
+  expect(c->selections == 2, "and of the next copy");
+  pasted(a, c, "after it", "which it reads too");
+
+  cancels = 0;
+  struct ext_data_control_source_v1 *source =
+      ext_data_control_manager_v1_create_data_source(c->control);
+  ext_data_control_source_v1_add_listener(source, &control_source, "a tool's");
+  ext_data_control_source_v1_offer(source, UTF8);
+  ext_data_control_device_v1_set_selection(c->hears, source);
+  roundtrip(c);
+  roundtrip(a);
+  roundtrip(b);
+  expect(cancels == 1, "a tool's copy replaces a window's, which hears of it");
+  expect(c->selections == 3, "and the tool hears of its own");
+  pasted(c, b, "a tool's", "a window pastes the tool's copy");
+  copy(a, UTF8, "a window's");
+  roundtrip(c);
+  expect(cancels == 2, "and the other way round");
+  ext_data_control_source_v1_destroy(source);
+  ext_data_control_device_v1_set_selection(c->hears, NULL);
+  roundtrip(c);
+  roundtrip(b);
+  expect(!b->selection && !c->heard, "a tool may empty the clipboard");
+  wl_display_disconnect(c->display);
+}
+
 int main(int argc, char **argv) {
   if (argc != 2)
     return 2;
@@ -230,6 +341,7 @@ int main(int argc, char **argv) {
   roundtrip(b);
   expect(b->selections == 5 && !b->selection,
          "the selection goes with its source");
+  without_a_window(argv[1], a, b);
 
   wl_display_disconnect(b->display);
   wl_display_disconnect(a->display);

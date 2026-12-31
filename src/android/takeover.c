@@ -82,8 +82,9 @@ static int watchdog(void) {
     strcpy(start, "0");
   const pid_t pid = fork();
   if (pid == 0)
-    exec_java(3, (const char *const[]){"zygone.Watchdog", MITIGATIONS, now,
-                                       start, NULL});
+    exec_java(AID_SYSTEM, 3,
+              (const char *const[]){"zygone.Watchdog", MITIGATIONS, now, start,
+                                    NULL});
   int status;
   if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status))
     return 2;
@@ -303,7 +304,7 @@ static void start_stand_in(void) {
   state.stand_in = fork();
   if (state.stand_in == 0) {
     dup2(fds[0], STDIN_FILENO);
-    exec_java(3, (const char *const[]){"zygone.StandIn", NULL});
+    exec_java(AID_SYSTEM, 3, (const char *const[]){"zygone.StandIn", NULL});
   }
   close(fds[0]);
   state.stand_in_pipe = fds[1];

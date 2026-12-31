@@ -75,6 +75,9 @@ void server_brightness(struct server *server, int percent);
 void server_monitor(struct server *server, bool plugged, bool on);
 /* The orientations that the menu's arrows leave out, as in CONTROL_TURNS. */
 void server_turns(struct server *server, int barred);
+/* Shares the clipboard with Android from now on, through a socket to its helper
+ * (CLIPBOARD_TEXT in control.h), until that one closes it. Takes the fd. */
+void server_clipboard(struct server *server, int fd);
 /* Whether auto-rotate is on, for the menu's switch. */
 void server_auto(struct server *server, bool on);
 /* The panel's size or turn changed: windows and outputs are told. */

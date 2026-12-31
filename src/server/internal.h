@@ -236,9 +236,20 @@ struct server {
   } menu;
   struct keyboard keyboard;
   struct osk osk;
-  struct wl_list data_devices;   /* wl_data_device resources */
-  struct data_source *selection; /* what a paste gets, or NULL */
-  struct wl_list touches;        /* wl_touch resources */
+  struct wl_list data_devices;    /* wl_data_device resources */
+  struct wl_list control_devices; /* ext_data_control_device_v1 resources */
+  struct data_source *selection;  /* what a paste gets, or NULL */
+  struct {
+    struct wl_event_source *helper; /* NULL: Android's is not shared */
+    int fd;                         /* helper's */
+    bool behind; /* it was too busy to be told whether the guest is shown */
+    struct wl_event_source *source; /* of a guest's copy that is being read */
+    int from;                       /* source's */
+    char *text;                     /* what came of it, and how much */
+    size_t size;
+    const char *said; /* why the last copy did not go to Android */
+  } clipboard;
+  struct wl_list touches; /* wl_touch resources */
   struct touch_device *touch_device;
   int64_t pen_ms; /* when a pen in range last said something, else 0 */
 
@@ -505,8 +516,23 @@ void gestures_end(const struct pad *pad, bool cancelled);
 
 /* data.c */
 void data_init(struct server *server);
+void data_finish(struct server *server);
 /* To the client with the keyboard. */
 void data_send_selection(struct server *server);
+/* A text of Android's becomes the selection. */
+void data_set_text(struct server *server, const char *text, size_t size);
+struct data_source;
+/* KeePassXC and others say so, for clipboard histories to leave it alone. */
+bool data_source_secret(const struct data_source *source);
+bool data_source_has(const struct data_source *source, const char *mime);
+/* fd stays the caller's. */
+void data_source_send(struct data_source *source, const char *mime, int fd);
+
+/* clipboard.c: Android's, through its helper. */
+/* A client's source became the selection. */
+void clipboard_copied(struct server *server, struct data_source *source);
+void clipboard_shown(struct server *server); /* or hidden */
+void clipboard_finish(struct server *server);
 
 /* render.c */
 void render(struct server *server, uint32_t *pixels, int stride,

@@ -322,6 +322,23 @@ void world_ask(int what, int value) {
   case CONTROL_BRIGHTNESS:
     server_brightness(server, value);
     break;
+  case CONTROL_CLIPBOARD: /* a helper that comes, says a text, and goes */
+    if (world.helper < 0) {
+      int ends[2];
+      MUST(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0,
+                      ends) == 0);
+      world.helper = ends[0];
+      world.android = true;
+      server_clipboard(server, ends[1]);
+    }
+    if (value & 1)
+      (void)!send(world.helper, "Ttext", (size_t)(value >> 1 & 7) % 6,
+                  MSG_NOSIGNAL);
+    if (value & 64) {
+      close(world.helper);
+      world.helper = -1;
+    }
+    break;
   case CONTROL_MONITOR:
     server_monitor(server, value & 1, value & 2);
     break;
@@ -407,6 +424,7 @@ void world_begin(const uint8_t *shape) {
   world = (struct world){
       .touch = -1,
       .control = -1,
+      .helper = -1,
       .devices = {-1, -1, -1, -1},
       .panel = {.hz = shape[2] & 1 ? 60 : 90,
                 .glass = {sizes[shape[0] % 8][0], sizes[shape[0] % 8][1],
@@ -463,7 +481,9 @@ static void nobody_left(const struct server *server) {
   MUST(wl_list_empty(&server->outputs) && wl_list_empty(&server->touches));
   MUST(wl_list_empty(&server->fractionals));
   MUST(wl_list_empty(&server->gpu_users));
-  MUST(wl_list_empty(&server->data_devices) && !server->selection);
+  MUST(wl_list_empty(&server->data_devices));
+  MUST(wl_list_empty(&server->control_devices));
+  MUST(world.android || !server->selection); /* else it may be Android's */
   MUST(wl_list_empty(&server->pointer.resources));
   MUST(!server->pointer.focus && !server->pointer.cursor);
   MUST(wl_list_empty(&server->keyboard.resources) && !server->keyboard.focus);
@@ -494,6 +514,7 @@ void world_end(void) {
   close(world.touch);
   close(touch_read); /* which seat_finish() leaves to the process's end */
   close(world.control);
+  close(world.helper);
   close(control_read);
   for (int i = 0; i < 4; i++)
     close(world.devices[i]);

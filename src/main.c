@@ -64,7 +64,10 @@ static void usage(FILE *to) {
       "                            90,270 leaves out 0 and 180\n"
       "  scale PERCENT             Show the picture larger, 50 to 300, 100 at "
       "first. Below\n"
-      "                            100, smaller and sharper\n\n" C_BOLD
+      "                            100, smaller and sharper\n"
+      "  clipboard on|off          Share copied text between Android and the "
+      "desktop, off\n"
+      "                            at first. Not in a takeover\n\n" C_BOLD
       "Options:" C_RESET "\n"
       "  -n, --name=NAME           takeover: the Droidspaces container to "
       "start\n"
@@ -119,9 +122,10 @@ int main(int argc, char **argv) {
   unsetenv("LD_LIBRARY_PATH");
   static const char optstring[] = "n:fh";
   static const char *const commands[] = {
-      "check",  "daemon",       "takeover",    "clawd", "show",
-      "stop",   "status",       "help",        "mouse", "touchpad",
-      "rotate", "orientations", "auto-rotate", "scale", NULL};
+      "check",       "daemon",   "takeover",  "clawd",
+      "show",        "stop",     "status",    "help",
+      "mouse",       "touchpad", "rotate",    "orientations",
+      "auto-rotate", "scale",    "clipboard", NULL};
   int option;
   opterr = 0; /* the mistakes are told below, as Droidspaces tells them */
   while ((option = getopt_long(argc, argv, optstring, options, NULL)) != -1) {
@@ -150,9 +154,11 @@ int main(int argc, char **argv) {
              rotate = !strcmp(command, "rotate"),
              orientations = !strcmp(command, "orientations"),
              follow = !strcmp(command, "auto-rotate"),
+             clipboard = !strcmp(command, "clipboard"),
              scale = !strcmp(command, "scale"), show = !strcmp(command, "show");
-  if (optind < argc || (extra && !clawd && !mouse && !touchpad && !rotate &&
-                        !orientations && !follow && !scale && !show)) {
+  if (optind < argc ||
+      (extra && !clawd && !mouse && !touchpad && !rotate && !orientations &&
+       !follow && !scale && !clipboard && !show)) {
     cli_error("Too many arguments for '%s'. Run 'zygone help' for usage.",
               command);
     return 2;
@@ -182,6 +188,11 @@ int main(int argc, char **argv) {
   }
   if (follow && !(extra && (!strcmp(extra, "on") || !strcmp(extra, "off")))) {
     cli_error("auto-rotate needs on or off");
+    return 2;
+  }
+  if (clipboard &&
+      !(extra && (!strcmp(extra, "on") || !strcmp(extra, "off")))) {
+    cli_error("clipboard needs on or off");
     return 2;
   }
   if (rotate && !(extra && (!strcmp(extra, "0") || !strcmp(extra, "90") ||
@@ -239,6 +250,8 @@ int main(int argc, char **argv) {
     return session_rotate(atoi(extra));
   if (follow)
     return session_auto_rotate(!strcmp(extra, "on"));
+  if (clipboard)
+    return session_clipboard(!strcmp(extra, "on"));
   if (orientations)
     return session_orientations(barred);
   if (scale)

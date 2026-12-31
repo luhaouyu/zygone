@@ -39,7 +39,7 @@ what CI starts from.
 
 `make bump NEW=x.y.z` sets `ZG_VERSION` in `src/include/zygone.h`, the only copy of the version. Commit it,
 tag the commit `vx.y.z` and push the tag: `.github/workflows/ci.yml` builds it and publishes
-the module zip of both programs, the companion app and their `SHA256SUMS`. `zygone help` names the commit, and its "Built on" is
+the module zip of both programs, the companion app, `zygone-addons.tar.gz` with the programs a guest installs, and their `SHA256SUMS`. `zygone help` names the commit, and its "Built on" is
 the commit's time in UTC, so two builds of one commit print the same help. A tag that does not match `ZG_VERSION`
 fails there.
 

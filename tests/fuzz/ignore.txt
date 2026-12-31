@@ -4,7 +4,8 @@
 # A selection with no mime type is NULL + 0, which the next C allows.
 [pointer-overflow]
 fun:offer_to
-fun:offer_receive
+fun:control_offer_to
+fun:data_source_has
 [float-cast-overflow]
 fun:wl_fixed_from_double
 [signed-integer-overflow]

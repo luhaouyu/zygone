@@ -118,6 +118,15 @@ else
 	desktop="$desktop WAYLAND_DISPLAY=$screen"
 fi
 
+# The addon that hands on what is copied, once `zygone clipboard on` was run on the phone. It waits for the desktop, and
+# ends with it.
+clipboard=/usr/local/bin/zygone-clipboard
+if [ -x $clipboard ]; then
+	env ${x11:+DISPLAY=:$number} $clipboard &
+else
+	log "no copy and paste with Android: $clipboard is not installed"
+fi
+
 env $desktop dbus-run-session -- "$@" &
 # A log out ends the desktop with 0, and Xwayland is still there. The phone is Android's then.
 if wait $! && { [ -z "$x11" ] || kill $x; }; then

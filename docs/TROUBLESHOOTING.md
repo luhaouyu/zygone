@@ -216,6 +216,24 @@ To have everything larger, use Zoom in [Zygone's menu](INPUT.md#zygones-menu).
 **The desktop's mouse speed setting does nothing.** A desktop inside Zygone cannot read the mouse itself.
 Use Speed in [Zygone's menu](INPUT.md#the-mouses-speed).
 
+## Copy and paste
+
+**What is copied in Android cannot be pasted on the desktop, or the other way round.** Look in this order:
+
+1. It is off at first: [turn it on](CLIPBOARD.md#turn-it-on).
+2. In a root shell on the phone, `grep clipboard /data/local/zygone/log` says why a copy of Android's stayed there, and
+   `logcat -d -s zygone | grep clipboard` why one of the desktop's did: too long, marked as a secret, no text, or the
+   phone is locked.
+3. In the container, `journalctl -t zygone-desktop | grep clipboard`, or with OpenRC
+   `grep clipboard /var/log/zygone-desktop.log`, has to say `shared with the desktop's`:
+   - no line at all: `zygone-desktop` there is [an older one](CLIPBOARD.md#install-the-addon)
+   - `is not installed`: [the addon](CLIPBOARD.md#install-the-addon) is missing
+   - `no clipboard at`: Zygone on the phone is older than the addon
+   - `lets no program at its clipboard`: it cannot work on this desktop
+
+**Android says that Shell pasted from your clipboard.** From Android 12 on it can tell you which program read a copy.
+This one is Zygone, when the desktop is shown and there is a new copy.
+
 ## Sound
 
 **Plasma's volume applet says "No output or input devices found".** Sound plays anyway. "Show virtual devices"

@@ -143,6 +143,7 @@ static void screen_hears(void) {
     MUST(m.type != CONTROL_TURN ||
          (m.turn >= 0 && m.turn < 360 && m.turn % 90 == 0));
     MUST(m.type != CONTROL_TURNS || (m.barred >= 0 && m.barred < TURNS_ALL));
+    MUST(m.type != CONTROL_CLIPBOARD); /* only `zygone clipboard on` does */
     MUST(m.type != CONTROL_BUTTON || (m.button >= 0 && m.button < 2000));
     close(fd);
   }

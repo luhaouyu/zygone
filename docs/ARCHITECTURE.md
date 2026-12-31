@@ -60,6 +60,7 @@ speaks to it in whatever version it has. Zygone stands where an app would, so it
 |---|---|---|
 | `zygone daemon` | root | keeps the folder and the socket, lets each client in, takes over on request, grabs the touchscreen, watches Volume Down |
 | `zygone.Screen` in `app_process` | system (1000) | the layer, the Wayland server, the backlight. Only during a visit |
+| `zygone.Clipboard` in `app_process` | shell (2000) | reads and sets Android's clipboard. Only while it is shared and a guest was shown, see [below](#the-clipboard) |
 | VirGL's process, also named `zygone daemon` | root | starts a server for each program on the `virgl` socket. See [below](#virgl) |
 | `zygone-virgl`, one for each program | 2980 to 2995, each its own | draws that program's OpenGL with the phone's driver, and ends with it |
 | the watcher | root | only exists during a takeover. Stops the container, empties the network and brings Android back if `zygone` dies |
@@ -301,7 +302,7 @@ ask system_server. It ends before Android's UI starts.
 a touchpad,
 `touchpad.c`, whose swipes, pinches and holds go out through `zwp_pointer_gestures_v1` 3, `gestures.c`), one
 `wl_output` 4, `wp_presentation`, `wp_viewporter`, `wp_fractional_scale_v1`, `wp_single_pixel_buffer_manager_v1`,
-`zwp_pointer_constraints_v1` (its locks are never turned on), `wl_data_device_manager` 3, and `zwp_linux_dmabuf_v1` 4
+`zwp_pointer_constraints_v1` (its locks are never turned on), `wl_data_device_manager` 3, `ext_data_control_manager_v1`, and `zwp_linux_dmabuf_v1` 4
 on a phone with a render node.
 
 - Every window gets the whole panel. A desktop is one window.
@@ -400,6 +401,40 @@ on a phone with a render node.
 
 It knows its panel only through `struct panel` (`panel.h`): `android.c` is a SurfaceFlinger layer,
 `tests/fake_panel.c` is a file.
+
+## The clipboard
+
+```
+Android <-> zygone.Clipboard <-> the server <-> zygone-clipboard <-> the desktop
+            shell, 2000          system, 1000    in the guest
+```
+
+Off by default (`zygone clipboard on`), text only, and at most 64 KB (`CLIPBOARD_MOST`): what an empty pipe holds, so
+no write of ours waits for a reader.
+
+- **Why a process of its own on the phone.** From Android 10 on only an app with a window reads the clipboard, or one
+  with `READ_CLIPBOARD_IN_BACKGROUND`. The shell has that, and the system user, who the screen process is, does not.
+  Root is no way either: from Android 12 on the clipboard is emptied when the uid that asks does not own the package it
+  names. So `java/zygone/Clipboard.java` runs as uid 2000, for `com.android.shell`. It calls `IClipboard` by reflection
+  and fills in the arguments by type, since they grew from Android 10 to 14. The daemon starts it with the first
+  window and ends it on `off`, on a takeover and with the visit (`share_clipboard()`). It never starts it in a loop.
+- **Why a program in the guest.** A nested KWin or sway and an Xwayland with a window of its own keep their clipboard
+  to themselves and tell their host nothing. So `src/guest/` is a client of both: of the desktop, and of Zygone. It is
+  an addon, `zygone-clipboard`: the guest installs and starts it, and Zygone knows it only as a client of
+  `ext_data_control_v1`, so either can be updated without the other. It is static, so the guest's libc does not matter.
+- **Its two sides.** On Wayland `ext_data_control_v1`, or `wlr_data_control_v1`, which differs in its names alone. On X11
+  the protocol by hand (`x11.c`): XFIXES tells of a copy, and long ones come in pieces (`INCR`). It connects to the
+  desktop first and to Zygone second, as a first client of Zygone's owns the screen, and ends with either.
+- **No echo.** A clipboard tells its own setter of the new copy too. On Wayland a source that was replaced hears
+  `cancelled` before anyone hears of the next selection, so while ours lives the selection is ours. On X11 the
+  event names the owner. The helper on the phone marks the clips it sets, and knows by Android's timestamp
+  which one it handed over already.
+- **An empty clipboard is not passed on.** A program that ends takes its copy with it, and that must not empty the
+  other side.
+- **What a hidden guest may do.** Nothing: the server tells the helper when the guest is hidden, and reads no copy
+  that was made then.
+- **Trust.** While it is on, every program of the guest can read Android's text, and set it. The guest cannot turn it
+  on: `keep_setting()` refuses it.
 
 ## The GPU's clock
 

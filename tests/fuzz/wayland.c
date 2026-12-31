@@ -10,6 +10,7 @@
 #include "fuzz.h"
 
 #include <errno.h>
+#include <ext-data-control-v1-server-protocol.h>
 #include <fcntl.h>
 #include <fractional-scale-v1-server-protocol.h>
 #include <linux-dmabuf-server-protocol.h>
@@ -48,7 +49,8 @@ static const struct wl_interface *const globals[] = {
     &wp_single_pixel_buffer_manager_v1_interface,
     &zwp_pointer_constraints_v1_interface,
     &zwp_pointer_gestures_v1_interface,
-    &wl_data_device_manager_interface};
+    &wl_data_device_manager_interface,
+    &ext_data_control_manager_v1_interface};
 #define GLOBALS (int)(sizeof(globals) / sizeof(globals[0]))
 
 /* Every request of every interface that can be reached from those. */
@@ -754,6 +756,7 @@ static int far(uint8_t byte) {
 static void inputs(struct client *c) {
   const uint32_t seat = global(c, &wl_seat_interface),
                  manager = global(c, &wl_data_device_manager_interface),
+                 control = global(c, &ext_data_control_manager_v1_interface),
                  gestures = global(c, &zwp_pointer_gestures_v1_interface);
   if (!seat)
     return;
@@ -776,6 +779,9 @@ static void inputs(struct client *c) {
   if (manager)
     ASK(c, manager, "get_data_device", &wl_data_device_interface, 0, -1, 0,
         seat);
+  if (control)
+    ASK(c, control, "get_data_device", &ext_data_control_device_v1_interface, 0,
+        -1, 0, seat);
 }
 
 /* A packet of a touchscreen's or a touchpad's: one finger, or as many as
@@ -978,7 +984,8 @@ static void step(const uint8_t *s, const uint8_t *shape) {
         CONTROL_HIDE,       CONTROL_MOUSE,   CONTROL_TOUCHPAD, CONTROL_TURN,
         CONTROL_ZOOM,       CONTROL_BUTTON,  CONTROL_VOLUME,   CONTROL_CUTOUT,
         CONTROL_ZOOM,       CONTROL_TURN,    CONTROL_TOUCHPAD, CONTROL_GPU,
-        CONTROL_BRIGHTNESS, CONTROL_MONITOR, CONTROL_TURNS,    CONTROL_AUTO};
+        CONTROL_BRIGHTNESS, CONTROL_MONITOR, CONTROL_TURNS,    CONTROL_AUTO,
+        CONTROL_CLIPBOARD};
     const int ask = asks[a[0] % sizeof(asks)];
     world_ask(ask, ask == CONTROL_TURN     ? a[1] % 4 * 90
                    : ask == CONTROL_ZOOM   ? 50 + a[1]

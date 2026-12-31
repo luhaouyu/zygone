@@ -76,7 +76,20 @@ enum control_type {
   CONTROL_AUTO,       /* the picture turns with the phone, or not */
   CONTROL_POWER,      /* the power key, with Android's UI up: the phone goes to
                          sleep, or wakes */
+  CONTROL_CLIPBOARD,  /* with the socket to zygone.Clipboard, which has
+                         Android's */
 };
+
+/* What goes over that socket, a SOCK_SEQPACKET one: a letter, and after
+ * CLIPBOARD_TEXT the text, in UTF-8. The other two only go to zygone.Clipboard:
+ * a guest that is hidden hears nothing of what is copied in Android. */
+#define CLIPBOARD_SHOWN 'S'
+#define CLIPBOARD_HIDDEN 'H'
+#define CLIPBOARD_TEXT 'T'
+
+/* The longest text, in bytes: what an empty pipe holds, so that a paste never
+ * waits for its reader. A longer one stays where it is, and the log says so. */
+#define CLIPBOARD_MOST 65536
 
 /* A real touchpad: where its axes begin and how long they are, in its own
  * units, and its size. */

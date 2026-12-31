@@ -69,6 +69,7 @@ VIEWPORTER := external/wayland-protocols/stable/viewporter/viewporter.xml
 FRACTIONAL := external/wayland-protocols/staging/fractional-scale/fractional-scale-v1.xml
 SINGLE_PIXEL := external/wayland-protocols/staging/single-pixel-buffer/single-pixel-buffer-v1.xml
 CONSTRAINTS := external/wayland-protocols/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml
+DATA_CONTROL := external/wayland-protocols/staging/ext-data-control/ext-data-control-v1.xml
 GESTURES := external/wayland-protocols/unstable/pointer-gestures/pointer-gestures-unstable-v1.xml
 WAYLAND_XML := $(WAYLAND)/protocol/wayland.xml
 GENERATED := $(addprefix $(GEN)/,config.h wayland-version.h wayland-protocol.c wayland-client-protocol.h \
@@ -80,17 +81,18 @@ GENERATED := $(addprefix $(GEN)/,config.h wayland-version.h wayland-protocol.c w
 	single-pixel-buffer-v1-protocol.c single-pixel-buffer-v1-client-protocol.h single-pixel-buffer-v1-server-protocol.h \
 	pointer-constraints-unstable-v1-protocol.c pointer-constraints-unstable-v1-client-protocol.h \
 	pointer-constraints-unstable-v1-server-protocol.h pointer-gestures-unstable-v1-protocol.c \
-	pointer-gestures-unstable-v1-client-protocol.h pointer-gestures-unstable-v1-server-protocol.h)
+	pointer-gestures-unstable-v1-client-protocol.h pointer-gestures-unstable-v1-server-protocol.h \
+	ext-data-control-v1-protocol.c ext-data-control-v1-client-protocol.h ext-data-control-v1-server-protocol.h)
 
-SERVER_SRCS := $(addprefix src/server/,server.c surface.c shell.c seat.c pointer.c touchpad.c keyboard.c output.c dmabuf.c kgsl.c direct.c presentation.c viewporter.c fractional.c single_pixel.c constraints.c gestures.c data.c settings.c draw.c menu.c osk.c render.c ring.c) src/clawd/splash.c
+SERVER_SRCS := $(addprefix src/server/,server.c surface.c shell.c seat.c pointer.c touchpad.c keyboard.c output.c dmabuf.c kgsl.c direct.c presentation.c viewporter.c fractional.c single_pixel.c constraints.c gestures.c data.c clipboard.c settings.c draw.c menu.c osk.c render.c ring.c) src/clawd/splash.c
 SERVER_LIB := $(addprefix $(WAYLAND)/src/,wayland-server.c event-loop.c connection.c \
 	wayland-os.c wayland-util.c) $(GEN)/wayland-shm.c $(GEN)/wayland-protocol.c $(GEN)/xdg-shell-protocol.c $(GEN)/linux-dmabuf-protocol.c $(GEN)/presentation-time-protocol.c \
 	$(GEN)/viewporter-protocol.c $(GEN)/fractional-scale-v1-protocol.c $(GEN)/single-pixel-buffer-v1-protocol.c $(GEN)/pointer-constraints-unstable-v1-protocol.c \
-	$(GEN)/pointer-gestures-unstable-v1-protocol.c
+	$(GEN)/pointer-gestures-unstable-v1-protocol.c $(GEN)/ext-data-control-v1-protocol.c
 CLIENT_LIB := $(addprefix $(WAYLAND)/src/,wayland-client.c connection.c wayland-os.c wayland-util.c) \
 	$(GEN)/wayland-protocol.c $(GEN)/xdg-shell-protocol.c $(GEN)/linux-dmabuf-protocol.c $(GEN)/presentation-time-protocol.c \
 	$(GEN)/viewporter-protocol.c $(GEN)/fractional-scale-v1-protocol.c $(GEN)/single-pixel-buffer-v1-protocol.c $(GEN)/pointer-constraints-unstable-v1-protocol.c \
-	$(GEN)/pointer-gestures-unstable-v1-protocol.c
+	$(GEN)/pointer-gestures-unstable-v1-protocol.c $(GEN)/ext-data-control-v1-protocol.c
 
 .PHONY: all help check check-asan clean format bump
 all: zygone
@@ -104,6 +106,7 @@ help:
 	@echo "make armhf    build output/zygone-armhf, for a phone with a 32-bit ARM kernel"
 	@echo "make app      build the companion app, output/zygone-app-v$(VERSION)-COMMIT.apk"
 	@echo "make module        both, as a Magisk/KernelSU zip, output/zygone-v$(VERSION)-COMMIT.zip"
+	@echo "make addons   build the programs a guest installs, output/zygone-addons.tar.gz"
 	@echo "make host     build the tests for this machine"
 	@echo "make check    build and run the tests"
 	@echo "make check-asan   the same with the sanitizers"
@@ -164,6 +167,10 @@ $(GEN)/pointer-constraints-unstable-v1-%-protocol.h: $(CONSTRAINTS) | $(GEN)/up
 $(GEN)/pointer-gestures-unstable-v1-protocol.c: $(GESTURES) | $(GEN)/up
 	wayland-scanner private-code $< $@
 $(GEN)/pointer-gestures-unstable-v1-%-protocol.h: $(GESTURES) | $(GEN)/up
+	wayland-scanner $*-header $< $@
+$(GEN)/ext-data-control-v1-protocol.c: $(DATA_CONTROL) | $(GEN)/up
+	wayland-scanner private-code $< $@
+$(GEN)/ext-data-control-v1-%-protocol.h: $(DATA_CONTROL) | $(GEN)/up
 	wayland-scanner $*-header $< $@
 $(GEN)/up:
 	mkdir -p $@
@@ -344,6 +351,28 @@ $(eval $(call zygone,static32,$(OUT)/zygone-armhf))
 zygone: $(OUT)/zygone
 armhf: $(OUT)/zygone-armhf
 
+# The addons: programs that a guest installs, static for any libc. One tarball for both kinds of kernel, with
+# no version in its name, as the docs link to the newest release's.
+
+ADDON_SRCS := src/guest/clipboard.c src/guest/x11.c
+ADDONS := arm64/zygone-clipboard armhf/zygone-clipboard
+
+define addon
+$(OUT)/addons/$(2)/zygone-clipboard: $(call our,$(1),$(ADDON_SRCS)) $(call ext,$(1),$(CLIENT_LIB))
+	@mkdir -p $$(@D)
+	$(CC_$(1)) $(CFLAGS) -static $$^ $(OUT)/$(1)/libffi.a -lm -o $$@
+	$(patsubst %gcc,%strip,$(CC_$(1))) $$@
+endef
+$(eval $(call addon,static64,arm64))
+$(eval $(call addon,static32,armhf))
+
+.PHONY: addons
+addons: $(OUT)/zygone-addons.tar.gz
+# Root's, whoever built it: tar gives the files to their owner when root unpacks them
+$(OUT)/zygone-addons.tar.gz: $(addprefix $(OUT)/addons/,$(ADDONS))
+	tar -C $(OUT)/addons --owner=0 --group=0 --numeric-owner --mode=755 --mtime=@$(or $(SOURCE_DATE_EPOCH),0) -cf $(@:.gz=) $(ADDONS)
+	gzip -9nf $(@:.gz=)
+
 # A Magisk and KernelSU module with both programs: customize.sh keeps the one
 # the kernel runs. Unzipped, either is the program for a phone without one.
 VERSION_CODE := $(shell echo $(VERSION) | awk -F. '{print $$1 * 10000 + $$2 * 100 + $$3}')
@@ -387,7 +416,7 @@ app: $(KEYSTORE)
 # Tests, on this machine
 
 $(OUT)/host/fake-panel: $(call our,host,$(SERVER_SRCS) tests/fake_panel.c) $(call ext,host,$(SERVER_LIB))
-	$(CC_host) $(CFLAGS) $^ $(OUT)/host/libffi.a -pthread -lm -o $@
+	$(CC_host) $(CFLAGS) $^ $(OUT)/host/libffi.a -pthread -lm -Wl,--wrap=wl_global_create -o $@
 $(OUT)/host/clawd: $(call our,host,src/clawd/clawd.c src/clawd/show.c src/clawd/splash.c tests/clawd_main.c) $(call ext,host,$(CLIENT_LIB))
 	$(CC_host) $(CFLAGS) $^ $(OUT)/host/libffi.a -pthread -lm -o $@
 
@@ -401,6 +430,9 @@ $(OUT)/host/ahead: $(call our,host,tests/ahead.c) $(call ext,host,$(CLIENT_LIB))
 	$(CC_host) $(CFLAGS) $^ $(OUT)/host/libffi.a -pthread -lm -o $@
 
 $(OUT)/host/clipboard: $(call our,host,tests/clipboard.c) $(call ext,host,$(CLIENT_LIB))
+	$(CC_host) $(CFLAGS) $^ $(OUT)/host/libffi.a -pthread -lm -o $@
+
+$(OUT)/host/zygone-clipboard: $(call our,host,$(ADDON_SRCS)) $(call ext,host,$(CLIENT_LIB))
 	$(CC_host) $(CFLAGS) $^ $(OUT)/host/libffi.a -pthread -lm -o $@
 
 $(OUT)/host/render: $(call our,host,$(SERVER_SRCS) tests/render.c) $(call ext,host,$(SERVER_LIB))
@@ -434,7 +466,7 @@ $(OUT)/host/tilt: $(call our,host,tests/tilt.c)
 	$(CC_host) $(CFLAGS) $^ -lm -o $@
 
 .PHONY: host
-host: $(addprefix $(OUT)/host/,fake-panel clawd hostile scaled ahead clipboard render floor glyphs kept show owner daemon monitor keys tilt virgl-server)
+host: $(addprefix $(OUT)/host/,fake-panel clawd hostile scaled ahead clipboard zygone-clipboard render floor glyphs kept show owner daemon monitor keys tilt virgl-server)
 
 # For a phone, never released: a client whose picture is in a dma-heap's memory
 $(OUT)/phone/heap-client: $(call our,static64,tests/heap_client.c) $(call ext,static64,$(CLIENT_LIB))
