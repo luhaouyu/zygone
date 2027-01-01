@@ -710,6 +710,307 @@ static const char *place(int screen_fd, struct input *input,
   return SHOWN;
 }
 
+/* The screenshot written while the desktop is turned: screencap gives the
+ * panel's own way up, with the turned picture sideways inside it, and Android
+ * has no tool that turns a PNG here. So screencap's raw rows are turned and
+ * written as a PNG, uncompressed: enough for a picture, and no zlib to link. */
+static uint32_t shot_crc32(uint32_t crc, const void *data, size_t size) {
+  static uint32_t table[256];
+  static bool ready;
+  if (!ready) {
+    for (unsigned int i = 0; i < 256; i++) {
+      uint32_t c = i;
+      for (int k = 0; k < 8; k++)
+        c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1;
+      table[i] = c;
+    }
+    ready = true;
+  }
+  const unsigned char *p = data;
+  while (size--)
+    crc = table[(crc ^ *p++) & 0xff] ^ (crc >> 8);
+  return crc;
+}
+
+static uint32_t shot_adler32(uint32_t adler, const void *data, size_t size) {
+  const unsigned char *p = data;
+  uint32_t a = adler & 0xffff, b = adler >> 16;
+  while (size--) {
+    a = (a + *p++) % 65521;
+    b = (b + a) % 65521;
+  }
+  return b << 16 | a;
+}
+
+static bool shot_write(int fd, const void *data, size_t size) {
+  const unsigned char *p = data;
+  while (size > 0) {
+    const ssize_t n = write(fd, p, size);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0)
+      return false;
+    p += n;
+    size -= (size_t)n;
+  }
+  return true;
+}
+
+static bool shot_read(int fd, void *data, size_t size) {
+  unsigned char *p = data;
+  while (size > 0) {
+    const ssize_t n = read(fd, p, size);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0)
+      return false;
+    p += n;
+    size -= (size_t)n;
+  }
+  return true;
+}
+
+static void shot_be32(unsigned char *out, uint32_t value) {
+  out[0] = (unsigned char)(value >> 24);
+  out[1] = (unsigned char)(value >> 16);
+  out[2] = (unsigned char)(value >> 8);
+  out[3] = (unsigned char)value;
+}
+
+static bool shot_chunk(int fd, const char type[4], const unsigned char *data,
+                       size_t size) {
+  if (size > UINT32_MAX)
+    return false;
+  uint32_t crc = 0xffffffffu;
+  crc = shot_crc32(crc, type, 4);
+  if (size > 0)
+    crc = shot_crc32(crc, data, size);
+  unsigned char head[8], tail[4];
+  shot_be32(head, (uint32_t)size);
+  memcpy(head + 4, type, 4);
+  shot_be32(tail, crc ^ 0xffffffffu);
+  return shot_write(fd, head, sizeof(head)) &&
+         (size == 0 || shot_write(fd, data, size)) &&
+         shot_write(fd, tail, sizeof(tail));
+}
+
+static bool shot_block(int fd, const unsigned char *data, size_t size,
+                       bool final, uint32_t *crc) {
+  const uint32_t len = (uint32_t)size, not = ~len;
+  unsigned char head[5] = {(unsigned char)(final ? 1 : 0), (unsigned char)len,
+                           (unsigned char)(len >> 8), (unsigned char)not,
+                           (unsigned char)(not >> 8)};
+  if (!shot_write(fd, head, sizeof(head)))
+    return false;
+  *crc = shot_crc32(*crc, head, sizeof(head));
+  if (size == 0)
+    return true;
+  if (!shot_write(fd, data, size))
+    return false;
+  *crc = shot_crc32(*crc, data, size);
+  return true;
+}
+
+static bool shot_png(int fd, const unsigned char *rgba, int w, int h,
+                     int turn) {
+  const int turned = turn % 180 != 0;
+  const int out_w = turned ? h : w, out_h = turned ? w : h;
+  const size_t row = 1 + (size_t)out_w * 4;
+  const uint64_t raw = (uint64_t)out_h * row;
+  const uint64_t blocks = raw / 65535 + 1;
+  const uint64_t zsize = 2 + blocks * 5 + raw + 4;
+  if (raw > UINT32_MAX || zsize > UINT32_MAX)
+    return false;
+  static const unsigned char signature[8] = {0x89, 'P',  'N',  'G',
+                                             '\r', '\n', 0x1a, '\n'};
+  unsigned char ihdr[13];
+  shot_be32(ihdr, (uint32_t)out_w);
+  shot_be32(ihdr + 4, (uint32_t)out_h);
+  ihdr[8] = 8;  /* bits a channel */
+  ihdr[9] = 6;  /* RGBA */
+  ihdr[10] = 0; /* deflate */
+  ihdr[11] = 0; /* the filter each row names */
+  ihdr[12] = 0; /* not interlaced */
+  if (!shot_write(fd, signature, sizeof(signature)) ||
+      !shot_chunk(fd, "IHDR", ihdr, sizeof(ihdr)))
+    return false;
+  unsigned char head[8];
+  shot_be32(head, (uint32_t)zsize);
+  memcpy(head + 4, "IDAT", 4);
+  if (!shot_write(fd, head, sizeof(head)))
+    return false;
+  uint32_t crc = 0xffffffffu;
+  crc = shot_crc32(crc, "IDAT", 4);
+  const unsigned char zlib[2] = {0x78, 0x01}; /* no compression, check bits */
+  if (!shot_write(fd, zlib, sizeof(zlib)))
+    return false;
+  crc = shot_crc32(crc, zlib, sizeof(zlib));
+  unsigned char *stage = malloc(65535), *line = malloc(row);
+  if (!stage || !line) {
+    free(stage);
+    free(line);
+    return false;
+  }
+  bool ok = true;
+  size_t pending = 0;
+  uint32_t adler = 1;
+  for (int y = 0; ok && y < out_h; y++) {
+    line[0] = 0;
+    unsigned char *to = line + 1;
+    for (int x = 0; x < out_w; x++) {
+      int sx, sy;
+      if (turn == 90)
+        sx = w - 1 - y, sy = x; /* the picture was turned clockwise */
+      else if (turn == 180)
+        sx = w - 1 - x, sy = h - 1 - y;
+      else if (turn == 270)
+        sx = y, sy = h - 1 - x;
+      else
+        sx = x, sy = y;
+      const unsigned char *from = rgba + ((size_t)sy * w + (size_t)sx) * 4;
+      memcpy(to, from, 4);
+      to += 4;
+    }
+    adler = shot_adler32(adler, line, row);
+    for (size_t at = 0; ok && at < row;) {
+      size_t take = row - at;
+      if (take > 65535 - pending)
+        take = 65535 - pending;
+      memcpy(stage + pending, line + at, take);
+      pending += take;
+      at += take;
+      if (pending == 65535) {
+        ok = shot_block(fd, stage, pending, false, &crc);
+        pending = 0;
+      }
+    }
+  }
+  if (ok)
+    ok = shot_block(fd, stage, pending, true, &crc);
+  free(stage);
+  free(line);
+  if (!ok)
+    return false;
+  unsigned char adler_bytes[4], crc_bytes[4];
+  shot_be32(adler_bytes, adler);
+  if (!shot_write(fd, adler_bytes, sizeof(adler_bytes)))
+    return false;
+  crc = shot_crc32(crc, adler_bytes, sizeof(adler_bytes));
+  shot_be32(crc_bytes, crc ^ 0xffffffffu);
+  return shot_write(fd, crc_bytes, sizeof(crc_bytes)) &&
+         shot_chunk(fd, "IEND", NULL, 0);
+}
+
+/* screencap's raw output: width, height, PixelFormat and data space as four
+ * little-endian numbers, then rows of the pixels, no padding. */
+static bool shot_turn(const char *path, int turn) {
+  int fds[2];
+  if (pipe(fds) < 0)
+    return false;
+  const pid_t cap = fork();
+  if (cap < 0) {
+    close(fds[0]);
+    close(fds[1]);
+    return false;
+  }
+  if (cap == 0) {
+    close(fds[0]);
+    dup2(fds[1], STDOUT_FILENO);
+    if (fds[1] > 2)
+      close(fds[1]);
+    const int null = open("/dev/null", O_RDWR);
+    if (null >= 0) {
+      dup2(null, STDIN_FILENO);
+      dup2(null, STDERR_FILENO);
+      if (null > 2)
+        close(null);
+    }
+    execl("/system/bin/screencap", "screencap", (char *)NULL);
+    _exit(127);
+  }
+  close(fds[1]);
+  uint32_t header[4];
+  bool ok = shot_read(fds[0], header, sizeof(header));
+  const int w = ok ? (int)header[0] : 0, h = ok ? (int)header[1] : 0;
+  const int format = ok ? (int)header[2] : 0;
+  const int bpp = format == 1 || format == 2 || format == 5 ? 4
+                  : format == 3                             ? 3
+                  : format == 4                             ? 2
+                                                            : 0;
+  if (w < 1 || h < 1 || w > 20000 || h > 20000 || !bpp ||
+      (uint64_t)w * h > 32 * 1024 * 1024)
+    ok = false;
+  unsigned char *rgba = NULL, *raw_row = NULL;
+  if (ok) {
+    rgba = malloc((size_t)w * h * 4);
+    raw_row = malloc((size_t)w * bpp);
+    ok = rgba && raw_row;
+  }
+  for (int y = 0; ok && y < h; y++) {
+    if (!shot_read(fds[0], raw_row, (size_t)w * bpp)) {
+      ok = false;
+      break;
+    }
+    unsigned char *to = rgba + (size_t)y * w * 4;
+    for (int x = 0; x < w; x++) {
+      const unsigned char *from = raw_row + (size_t)x * bpp;
+      if (format == 1 || format == 2) {
+        to[0] = from[0];
+        to[1] = from[1];
+        to[2] = from[2];
+        to[3] = format == 2 ? 255 : from[3];
+      } else if (format == 5) {
+        to[0] = from[2];
+        to[1] = from[1];
+        to[2] = from[0];
+        to[3] = from[3];
+      } else if (format == 3) {
+        to[0] = from[0];
+        to[1] = from[1];
+        to[2] = from[2];
+        to[3] = 255;
+      } else {
+        const unsigned int v = from[0] | from[1] << 8;
+        const unsigned int r = v >> 11 & 31, g = v >> 5 & 63, b = v & 31;
+        to[0] = (unsigned char)(r * 255 / 31);
+        to[1] = (unsigned char)(g * 255 / 63);
+        to[2] = (unsigned char)(b * 255 / 31);
+        to[3] = 255;
+      }
+      to += 4;
+    }
+  }
+  close(fds[0]);
+  int status = 0;
+  while (waitpid(cap, &status, 0) < 0 && errno == EINTR)
+    ;
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+    ok = false;
+  if (ok) {
+    const int out = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    ok = out >= 0 && shot_png(out, rgba, w, h, turn);
+    if (out >= 0 && close(out) < 0)
+      ok = false;
+    if (!ok)
+      unlink(path);
+  }
+  free(rgba);
+  free(raw_row);
+  return ok;
+}
+
+/* Root wrote the file: MediaProvider is asked to list it. */
+static void shot_list(const char *path) {
+  chmod(path, 0644);
+  if (RUN(NULL, 0, "/system/bin/content", "call", "--uri", "content://media",
+          "--method", "scan_file", "--arg", path) != 0) {
+    char uri[sizeof(SCREENSHOTS) + 64];
+    snprintf(uri, sizeof(uri), "file://%s", path);
+    RUN(NULL, 0, "/system/bin/am", "broadcast", "-a",
+        "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", uri);
+  }
+}
+
 /* Android's screenshot, from the phone's own Power and Volume Down. The
  * daemon is root, and screencap writes the file as root, so the media scan asks
  * MediaProvider to show it in the gallery. A short middle process keeps the
@@ -724,6 +1025,9 @@ static void screenshot(void) {
   strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
   snprintf(path, sizeof(path), SCREENSHOTS "/zygone-%s-%03d.png", stamp,
            (int)(tv.tv_usec / 1000));
+  int32_t turn = 0;
+  if (!kept(TURN, &turn) || turn < 0 || turn >= 360 || turn % 90 != 0)
+    turn = 0;
   mkdir("/storage/emulated/0/Pictures", 0771);
   mkdir(SCREENSHOTS, 0771);
   printf("screenshot %s\n", path);
@@ -747,6 +1051,10 @@ static void screenshot(void) {
       sigset_t none;
       sigemptyset(&none);
       sigprocmask(SIG_SETMASK, &none, NULL);
+      if (turn != 0 && shot_turn(path, (int)turn)) {
+        shot_list(path);
+        _exit(0);
+      }
       execl("/system/bin/sh", "sh", "-c",
             "/system/bin/screencap -p \"$1\" && chmod 0644 \"$1\" && "
             "{ /system/bin/content call --uri content://media --method "
