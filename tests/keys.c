@@ -63,7 +63,9 @@ int main(void) {
   send_key(phone[1], KEY_POWER, 1);
   send_key(phone[1], KEY_POWER, 0);
   send_key(phone[1], KEY_CAMERA, 1);
-  expect("Power is the guest's", input_pressed(&input, 1).power, true);
+  pressed = input_pressed(&input, 1);
+  expect("Power is the guest's", pressed.power, true);
+  expect("and let go", pressed.power_released, true);
   expect("and Android hears only the other key",
          read(android[0], heard, sizeof(heard)) == sizeof(heard[0]) &&
              heard[0].code == KEY_CAMERA,

@@ -139,6 +139,9 @@ menu, the camera or Emergency SOS, does not work. Go [back to Android](#zygones-
 
 Zygone does not take the touchscreen on a phone without a Volume Down key: there would be no way back.
 
+Power and Volume Down pressed together, while the desktop is shown without a takeover, takes a screenshot into
+`Pictures/Screenshots`. It does not during a takeover, where Android's UI is stopped.
+
 ### Locking the desktop
 
 As it turns the screen off, Power taps the lock key that some keyboards have, `XF86ScreenSaver`, for the desktop, in a

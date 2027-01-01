@@ -175,7 +175,7 @@ struct pen;
 bool input_new_device(struct input *input, int *fd, bool *keyboard, bool *mouse,
                       struct touchpad *pad, struct pen *pen);
 struct pressed {
-  bool volume_up, volume_down, volume_down_released, power;
+  bool volume_up, volume_down, volume_down_released, power, power_released;
 };
 /* Reads keys[index]. What is not the guest's goes on to its copy, if any. */
 struct pressed input_pressed(struct input *input,

@@ -586,7 +586,9 @@ struct pressed input_pressed(struct input *input, int index) {
     }
     pressed.volume_down_released |=
         events[i].value == 0 && events[i].code == KEY_VOLUMEDOWN;
-    pressed.power |= press && events[i].code == KEY_POWER;
+    pressed.power |= events[i].value == 1 && events[i].code == KEY_POWER;
+    pressed.power_released |=
+        events[i].value == 0 && events[i].code == KEY_POWER;
   }
   return pressed;
 }

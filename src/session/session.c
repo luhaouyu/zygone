@@ -63,6 +63,10 @@
 /* How long Volume Down is held to leave a takeover. A short press there is for
  * the volume. */
 #define HOLD_MS 5000
+/* Power and Volume Down, pressed this close together while the desktop is
+ * shown without a takeover, take an Android screenshot. */
+#define CHORD_MS 300
+#define SCREENSHOTS "/storage/emulated/0/Pictures/Screenshots"
 /* The GPU's floor goes when the screen has said nothing for this long: two of
  * its messages missed. */
 #define FLOOR_MS (ACTIVE_MS * 5 / 2)
@@ -706,6 +710,59 @@ static const char *place(int screen_fd, struct input *input,
   return SHOWN;
 }
 
+/* Android's screenshot, from the phone's own Power and Volume Down. The
+ * daemon is root, and screencap writes the file as root, so the media scan asks
+ * MediaProvider to show it in the gallery. A short middle process keeps the
+ * daemon from waiting on it or on a zombie later. */
+static void screenshot(void) {
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  struct tm tm;
+  if (!localtime_r(&tv.tv_sec, &tm))
+    memset(&tm, 0, sizeof(tm));
+  char stamp[24], path[sizeof(SCREENSHOTS) + 48];
+  strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
+  snprintf(path, sizeof(path), SCREENSHOTS "/zygone-%s-%03d.png", stamp,
+           (int)(tv.tv_usec / 1000));
+  mkdir("/storage/emulated/0/Pictures", 0771);
+  mkdir(SCREENSHOTS, 0771);
+  printf("screenshot %s\n", path);
+  const pid_t middle = fork();
+  if (middle == 0) {
+    const pid_t child = fork();
+    if (child == 0) {
+      setsid();
+      const int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+      if (null >= 0) {
+        dup2(null, STDIN_FILENO);
+        dup2(null, STDOUT_FILENO);
+        dup2(null, STDERR_FILENO);
+        if (null > 2)
+          close(null);
+      }
+      close_from(3);
+      signal(SIGTERM, SIG_DFL);
+      signal(SIGHUP, SIG_DFL);
+      signal(SIGPIPE, SIG_DFL);
+      sigset_t none;
+      sigemptyset(&none);
+      sigprocmask(SIG_SETMASK, &none, NULL);
+      execl("/system/bin/sh", "sh", "-c",
+            "/system/bin/screencap -p \"$1\" && chmod 0644 \"$1\" && "
+            "{ /system/bin/content call --uri content://media --method "
+            "scan_file --arg \"$1\" >/dev/null 2>&1 || "
+            "/system/bin/am broadcast -a "
+            "android.intent.action.MEDIA_SCANNER_SCAN_FILE "
+            "-d \"file://$1\" >/dev/null 2>&1; }",
+            "sh", path, (char *)NULL);
+      _exit(127);
+    }
+    _exit(0);
+  }
+  if (middle > 0)
+    waitpid(middle, NULL, 0);
+}
+
 /* ColorOS's refresh rate switch, which the screen process holds while the
  * panel is ours (Power.java), is the whole phone's. Given back here too: that
  * process may have been killed or crashed holding it. */
@@ -759,6 +816,9 @@ static enum end visit(struct daemon *d, int first) {
   struct input input = {.touch = -1, .watch = -1};
   bool asleep = false;
   long long held_since = 0;  /* Volume Down, 0 when it is up */
+  long long power_since = 0; /* Power, while it may yet be the chord */
+  bool power_done = false;   /* its action was taken, or the chord was */
+  bool chord_volume = false; /* Volume Down is the chord's, not a volume tap */
   long long floor_until = 0; /* the GPU's floor, 0 when it is not held */
   int backlight = -1;
   bool ours = booted != NULL;
@@ -782,6 +842,8 @@ static enum end visit(struct daemon *d, int first) {
     long long wait = crowd ? 100 : 2000;
     if (held_since && held_since + HOLD_MS - now < wait)
       wait = held_since + HOLD_MS - now;
+    if (power_since && !power_done && power_since + CHORD_MS - now < wait)
+      wait = power_since + CHORD_MS - now;
     if (floor_until && floor_until - now < wait)
       wait = floor_until - now;
     if (poll(fds, (nfds_t)(4 + input.key_count), wait > 0 ? (int)wait : 0) <
@@ -830,26 +892,68 @@ static enum end visit(struct daemon *d, int first) {
       if (client >= 0)
         hand_over(pair[0], client);
     }
+    struct pressed pressed = {0};
     for (int i = 0; i < input.key_count; i++) {
       if (!fds[4 + i].revents)
         continue;
-      const struct pressed pressed = input_pressed(&input, i);
-      if (pressed.volume_down)
-        held_since = now_ms();
-      if (pressed.volume_down_released) {
-        if (held_since && keys && now_ms() - held_since < HOLD_MS)
-          volume(pair[0], -1);
-        held_since = 0; /* without a takeover Android changed the volume */
+      const struct pressed one = input_pressed(&input, i);
+      pressed.volume_up |= one.volume_up;
+      pressed.volume_down |= one.volume_down;
+      pressed.volume_down_released |= one.volume_down_released;
+      pressed.power |= one.power;
+      pressed.power_released |= one.power_released;
+    }
+    const long long key_now = now_ms();
+    if (pressed.volume_down) {
+      held_since = key_now;
+      chord_volume = false;
+      if (!ours && keys && power_since && !power_done &&
+          key_now - power_since <= CHORD_MS) {
+        screenshot();
+        power_done = true;
+        chord_volume = true;
       }
-      /* With its UI up, Android does these itself. */
-      if (pressed.volume_up && keys)
-        volume(pair[0], 1);
-      if (pressed.power && ours) {
+    }
+    if (pressed.volume_down_released) {
+      if (held_since && keys && !chord_volume && key_now - held_since < HOLD_MS)
+        volume(pair[0], -1);
+      held_since = 0; /* without a takeover Android changed the volume */
+      chord_volume = false;
+    }
+    /* With its UI up, Android does these itself. */
+    if (pressed.volume_up && keys)
+      volume(pair[0], 1);
+    if (pressed.power) {
+      if (ours) {
         asleep = !asleep;
         power(pair[0], !asleep, backlight, screen.hz);
-      } else if (pressed.power && keys) {
-        power_key(pair[0]);
+      } else if (keys && !chord_volume) {
+        power_since = key_now;
+        power_done = false;
+        if (held_since && key_now - held_since <= CHORD_MS) {
+          screenshot();
+          power_done = true;
+          chord_volume = true;
+        }
       }
+    }
+    if (pressed.power_released && power_since) {
+      if (!ours && keys && !power_done)
+        power_key(pair[0]);
+      power_done = true;
+      power_since = 0;
+    }
+    if ((!keys || ours) && power_since) {
+      power_since = 0;
+      power_done = true;
+    }
+    /* A Power press alone waits CHORD_MS for Volume Down, then goes on as
+     * before: the phone sleeps with Android's UI up, or turns off in a
+     * takeover, which never gets here. */
+    if (power_since && !power_done && keys && !ours &&
+        key_now - power_since >= CHORD_MS) {
+      power_key(pair[0]);
+      power_done = true;
     }
     /* Held, for when nothing else answers. Without a takeover Android's UI
      * only shows again, over a guest that stays. */

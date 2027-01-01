@@ -411,7 +411,7 @@ bool input_new_device(struct input *input, int *fd, bool *keyboard, bool *mouse,
 struct pressed input_pressed(struct input *input, int index) {
   uint8_t what = 0;
   (void)!read(input->keys[index], &what, 1);
-  return (struct pressed){what & 1, what & 2, what & 4, what & 8};
+  return (struct pressed){what & 1, what & 2, what & 4, what & 8, what & 16};
 }
 
 #define poll(fds, count, ms) its_poll(fds, count, ms)
